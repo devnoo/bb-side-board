@@ -57,6 +57,22 @@ export default async function plugin(bb: BbPluginApi) {
         "After a reply that asks a question, mentions a bug or deferred work, or finishes open work without updating the board, send the agent one short reminder.",
       default: true,
     },
+    // panelStyle and emoji are read only by the panel (app.tsx useSettings).
+    panelStyle: {
+      type: "select",
+      label: "Side board style",
+      description:
+        "Tabs shows one tab per kind with filters and clickable answers. Markdown shows one formatted page.",
+      options: ["tabs", "markdown"],
+      experimental_optionLabels: { tabs: "Tabs", markdown: "Markdown" },
+      default: "tabs",
+    },
+    emoji: {
+      type: "boolean",
+      label: "Emoji in the Markdown style",
+      description: "Show status markers such as ⬜ 🔒 ✅ 🟢 🔴 in the Markdown style. Tabs never uses emoji.",
+      default: true,
+    },
   });
   const { nudge } = await settings.get();
 

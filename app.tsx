@@ -1,16 +1,19 @@
 // bb-plugin-side-board — frontend.
 //
 // Two surfaces over one board:
-//   - a thread side-panel tab rendering the board as Markdown (board.ts
-//     renderMarkdown): Questions, Bugs, Todos, open first
+//   - a thread side-panel tab in one of two styles (plugin setting
+//     panelStyle): Tabs (board-tabs.tsx, one tab per kind with clickable
+//     answers) or Markdown (board.ts renderMarkdown)
 //   - a thread-header badge with the open count, which opens the panel by
 //     itself when a new item lands
-// The panel is read-only by design: the user answers in chat by id ("Q3
-// clerk") and the agent closes the item.
+// The panel never changes the board: the user answers in chat by id ("Q3
+// clerk"), which Tabs answer buttons only type into the message box, and the
+// agent closes the item.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { definePluginApp, Markdown, useBbNavigate, useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
+import { definePluginApp, Markdown, useBbNavigate, useRealtime, useRpc, useSettings } from "@get-bb/plugin-sdk/app";
 import type { PluginThreadHeaderActionProps, PluginThreadPanelProps } from "@get-bb/plugin-sdk/app";
 import { renderMarkdown } from "./board";
+import { BoardTabs, requestFocus } from "./board-tabs";
 import type { Board, rpcContract } from "./server";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
@@ -62,9 +65,14 @@ function formatTime(iso: string | null): string | null {
 
 function BoardPanel({ threadId }: PluginThreadPanelProps) {
   const { board, error } = useBoard(threadId);
+  const { values } = useSettings();
+  // Tabs unless the setting says markdown: also while settings load, so there is no flash.
+  const style = values?.panelStyle === "markdown" ? "markdown" : "tabs";
+  const emoji = values?.emoji !== false;
+  const updated = board === null ? null : formatTime(board.touchedAt);
   const markdown = useMemo(
-    () => (board === null ? "" : renderMarkdown(board, formatTime(board.touchedAt))),
-    [board],
+    () => (board === null || style !== "markdown" ? "" : renderMarkdown(board, updated, { emoji })),
+    [board, style, updated, emoji],
   );
   if (error !== null) {
     return (
@@ -86,6 +94,8 @@ function BoardPanel({ threadId }: PluginThreadPanelProps) {
       </div>
     );
   }
+  // Keyed by thread and style: tab and filter state reset when either changes.
+  if (style === "tabs") return <BoardTabs key={threadId} board={board} threadId={threadId} updated={updated} />;
   const openQuestions = board.items.some((item) => item.kind === "question" && item.status === "open");
   return (
     <div className="flex min-w-0 flex-col gap-3">
@@ -109,9 +119,15 @@ function BoardBadge({ threadId, isCompactViewport }: PluginThreadHeaderActionPro
   const blocking = openItems.some((item) => item.blocking);
   const newest = board?.items.at(-1)?.id ?? null;
 
-  const openPanel = useCallback(() => {
-    navigate.openThreadPanel({ actionId: PANEL_ACTION_ID, title: PANEL_TITLE });
-  }, [navigate]);
+  // An auto-open names the new item so the Tabs style starts on its tab.
+  // Not through panel params: different params would open a second tab.
+  const openPanel = useCallback(
+    (focusId?: string) => {
+      if (focusId !== undefined) requestFocus(threadId, focusId);
+      navigate.openThreadPanel({ actionId: PANEL_ACTION_ID, title: PANEL_TITLE });
+    },
+    [navigate, threadId],
+  );
 
   // Open the panel once per newly added item, so closing the tab sticks until
   // the agent records something new.
@@ -128,7 +144,7 @@ function BoardBadge({ threadId, isCompactViewport }: PluginThreadHeaderActionPro
     }
     if (newest === seenRef.current) return;
     seenRef.current = newest;
-    if (newest !== null) openPanel();
+    if (newest !== null) openPanel(newest);
   }, [board, newest, openPanel]);
 
   if (board === null || open === 0) return null;
@@ -137,7 +153,7 @@ function BoardBadge({ threadId, isCompactViewport }: PluginThreadHeaderActionPro
     <Button
       variant="ghost"
       size={isCompactViewport ? "icon" : "sm"}
-      onClick={openPanel}
+      onClick={() => openPanel()}
       aria-label={label}
       className={cn(blocking && "text-destructive")}
     >

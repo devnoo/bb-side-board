@@ -9,9 +9,16 @@ recommendation and alternatives. Answer in chat with `Q2 postgres`, or `go` to a
 recommendation. The agent closes each question as soon as it is answered.
 
 The same panel collects the bugs an agent noticed but was not asked to fix (`B1`) and the work it
-deferred (`T1`). Open items come first; closed ones fold away with their resolution.
+deferred (`T1`). Open items come first; closed ones stay visible with their resolution.
 
-![Side board panel: open questions with recommendations, todos and bugs, closed items folded](docs/side-board-panel.png)
+The panel has two styles. **Tabs** (the default) gives Questions, Todos and Bugs a tab each, plus an
+All tab, with Open / Blocking / Closed / All filters. Click a question's recommendation or an
+alternative to add `Q2 <answer>` to the message box; nothing is sent until you send it.
+**Markdown** shows the whole board as one formatted page.
+
+| Tabs (default) | Markdown |
+| --- | --- |
+| ![Tabs style: Questions tab with a blocking question, answer buttons, and answered questions under Closed](docs/side-board-tabs.png) | ![Markdown style: questions with recommendations, todos, bugs, and a Closed list](docs/side-board-markdown.png) |
 
 ```
  agent turn ──► board_add / board_close / board_list   (agent tools)
@@ -22,7 +29,7 @@ deferred (`T1`). Open items come first; closed ones fold away with their resolut
      │                    ▼
      │              ┌──────────────┐
      │              │ Side board   │  Questions · Bugs · Todos
-     │              │ panel + badge│  read-only; answer in chat: "Q3 clerk" / "go"
+     │              │ panel + badge│  answer in chat: "Q3 clerk" / "go" (Tabs: click to fill)
      │              └──────────────┘
  thread.idle ──► safety net: reply raised or finished something
                  without touching the board → one reminder
@@ -52,8 +59,14 @@ releases.
 | Key | Default | |
 | --- | --- | --- |
 | `nudge` | `true` | Remind an agent that asked a question, mentioned a bug or deferred work, or finished open work, without updating the board. One reminder per turn at most. |
+| `panelStyle` | `tabs` | `tabs`: one tab per kind with filters and clickable answers. `markdown`: one formatted page. Open panels switch without a reload. |
+| `emoji` | `true` | Status markers (⬜ 🔒 ✅ 🟢 🔴) in the Markdown style. Tabs never uses emoji. |
 
-`bb plugin config side-board set nudge false`
+```sh
+bb plugin config side-board set nudge false
+bb plugin config side-board set panelStyle markdown
+bb plugin config side-board set emoji false
+```
 
 ## Develop
 
@@ -67,9 +80,10 @@ bb plugin install path:$PWD   # then: bb plugin dev
 
 | File | Role |
 | --- | --- |
-| `board.ts` | data model, id allocation, close, idle heuristics. Pure, unit-tested |
+| `board.ts` | data model, id allocation, close, idle heuristics, panel view model and Markdown. Pure, unit-tested |
 | `server.ts` | tools, contributed instructions, safety net, RPC + realtime |
-| `app.tsx` | side-panel tab and header badge |
+| `app.tsx` | side-panel tab (picks the style) and header badge |
+| `board-tabs.tsx` | the Tabs style: tabs, filters, answer buttons |
 | `skills/side-board/SKILL.md` | the agent-facing contract |
 
 The `components/ui/` files are vendored bb UI components (shadcn model).

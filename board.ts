@@ -212,16 +212,47 @@ export function nudgeText(miss: Miss): string {
 }
 
 // ── Panel rendering ──────────────────────────────────────────────────────────
-// The panel shows the board as Markdown in the shape of the original
-// questions/board.md: state-marked headings, one shields badge per question,
-// context collapsed under the question, Recommend/Alt lines, and bug and todo
-// lists that strike through when closed.
+// Two panel styles read the same view model: Tabs (app.tsx, structured React)
+// and Markdown (renderMarkdown below). Both share the order and the status
+// words, so switching styles never changes what an item says.
 
-const BADGE = {
-  blocking: "![blocking](https://img.shields.io/badge/blocking-e5484d?style=flat-square)",
-  open: "![open](https://img.shields.io/badge/open-f5a524?style=flat-square)",
-  answered: "![answered](https://img.shields.io/badge/answered-30a46c?style=flat-square)",
+export type KindView = {
+  /** Open items: blocking first, then newest first. */
+  open: Item[];
+  /** Closed items, newest first. */
+  closed: Item[];
+  openCount: number;
+  /** Open blocking questions. */
+  blocking: number;
 };
+export type ViewModel = Record<Kind, KindView>;
+
+export function viewModel(board: Board): ViewModel {
+  const view = (kind: Kind): KindView => {
+    const newestFirst = board.items.filter((item) => item.kind === kind).reverse();
+    const openNewest = newestFirst.filter((item) => item.status === "open");
+    const open = [...openNewest.filter((item) => item.blocking), ...openNewest.filter((item) => !item.blocking)];
+    return {
+      open,
+      closed: newestFirst.filter((item) => item.status === "done"),
+      openCount: open.length,
+      blocking: open.filter((item) => item.blocking).length,
+    };
+  };
+  return { question: view("question"), todo: view("todo"), bug: view("bug") };
+}
+
+/** The status word shown at the end of an item's header line. */
+export function statusWord(item: Item): string {
+  if (item.kind === "question") return item.status === "done" ? "Answered" : item.blocking ? "Blocking" : "Open";
+  if (item.kind === "todo") return item.status === "done" ? "Done" : (item.estimate ?? "Open");
+  return item.status === "done" ? "Fixed" : "Open";
+}
+
+/** The heading text: a question's label (or its title without one), otherwise the title. */
+export function headingText(item: Item): string {
+  return item.label ?? item.title;
+}
 
 /** Agent text goes into Markdown; keep it from opening raw HTML. */
 function inline(text: string): string {
@@ -232,69 +263,89 @@ function plural(count: number, word: string): string {
   return `\`${count} ${word}${count === 1 ? "" : "s"}\``;
 }
 
-function questionBlock(item: Item): string {
-  const done = item.status === "done";
-  const marker = done ? "✅" : item.blocking ? "⬜🔒" : "⬜";
-  const heading = item.label === null ? item.id : `${item.id} · ${inline(item.label)}`;
-  const badge = done ? BADGE.answered : item.blocking ? BADGE.blocking : BADGE.open;
-  const lines = [`### ${marker} ${heading}`, "", `${badge} **${inline(item.title)}**`, ""];
-  if (done) {
-    lines.push(`🟢 **Answered: ${inline(item.resolution ?? "")}**`, "");
-    return lines.join("\n");
-  }
-  if (item.detail !== null) {
-    lines.push("<details><summary>why this came up · context</summary>", "", inline(item.detail), "", "</details>", "");
-  }
-  if (item.recommendation !== null) lines.push(`- 🟢 **Recommend:** ${inline(item.recommendation)}`);
-  for (const alternative of item.alternatives) lines.push(`- Alt: ${inline(alternative)}`);
-  if (item.recommendation !== null || item.alternatives.length > 0) lines.push("");
-  return lines.join("\n");
+/**
+ * Inline text that starts a paragraph: also keep it from opening a block (a
+ * heading, quote, list, thematic break or fence). Inline syntax such as a
+ * `code span` at the start is left alone.
+ */
+function paragraph(text: string): string {
+  const safe = inline(text);
+  const block =
+    /^\s{0,3}(#{1,6}(\s|$)|>|[-+*](\s|$)|\d{1,9}[.)](\s|$)|`{3,}|~{3,})/.test(safe) ||
+    /^\s{0,3}([-*_])(\s*\1){2,}\s*$/.test(safe);
+  if (!block) return safe;
+  // Escape the marker's last character: "\#", "\>", "\-", "1\.", "\```".
+  return safe.replace(/^(\s*\d*)(\S)/, "$1\\$2");
 }
 
-function bugLine(item: Item): string {
-  const where = item.location === null ? "" : ` — \`${item.location.replace(/`/g, "")}\``;
-  return item.status === "done"
-    ? `- 🟢 ~~**${item.id}** ${inline(item.title)}~~ ${inline(item.resolution ?? "")}`
-    : `- 🔴 **${item.id}** ${inline(item.title)}${where}`;
+export type MarkdownOptions = {
+  /** Status markers (⬜ 🔒 ✅ 🟢 🔴 ☑) in headings and lists. ☐ for open todos stays either way. */
+  emoji: boolean;
+};
+
+function questionBlock(item: Item, emoji: boolean): string {
+  const marker = emoji ? (item.blocking ? "⬜🔒 " : "⬜ ") : "";
+  const status = item.blocking ? "blocking" : "open";
+  const lines = [`### ${marker}${item.id} · ${inline(headingText(item))} · \`${status}\``, ""];
+  if (item.label !== null) lines.push(paragraph(item.title), "");
+  if (item.detail !== null) {
+    lines.push("<details><summary>Why this came up</summary>", "", inline(item.detail), "", "</details>", "");
+  }
+  const bullets: string[] = [];
+  if (item.recommendation !== null) bullets.push(`- ${emoji ? "🟢 " : ""}**Recommend:** ${inline(item.recommendation)}`);
+  for (const alternative of item.alternatives) bullets.push(`- Alt: ${inline(alternative)}`);
+  if (bullets.length > 0) lines.push(...bullets, "");
+  return lines.join("\n");
 }
 
 function todoLine(item: Item): string {
   const estimate = item.estimate === null ? "" : ` · ${inline(item.estimate)}`;
-  return item.status === "done"
-    ? `- ☑ ~~**${item.id}** ${inline(item.title)}~~`
-    : `- ☐ **${item.id}** ${inline(item.title)}${estimate}`;
+  return `- ☐ **${item.id}** ${inline(item.title)}${estimate}`;
+}
+
+function bugLine(item: Item, emoji: boolean): string {
+  const where = item.location === null ? "" : ` · \`${item.location.replace(/`/g, "")}\``;
+  return `- ${emoji ? "🔴 " : ""}**${item.id}** ${inline(item.title)}${where}`;
+}
+
+const CLOSED_MARKER: Record<Kind, string> = { question: "✅", todo: "☑", bug: "🟢" };
+
+function closedLine(item: Item, emoji: boolean): string {
+  const marker = emoji ? `${CLOSED_MARKER[item.kind]} ` : "";
+  const resolution = item.resolution?.trim() ?? "";
+  const tail = resolution === "" ? "" : ` → ${inline(resolution)}`;
+  return `- ${marker}~~**${item.id}** ${inline(headingText(item))}~~${tail}`;
 }
 
 /** `updated` is a display time chosen by the caller (the panel's locale). */
-export function renderMarkdown(board: Board, updated: string | null): string {
-  const c = counts(board);
-  const header = [`\`${c.questions} open\``, plural(c.bugs, "bug"), plural(c.todos, "todo")];
+export function renderMarkdown(
+  board: Board,
+  updated: string | null,
+  options: MarkdownOptions = { emoji: true },
+): string {
+  const { emoji } = options;
+  const view = viewModel(board);
+  const header: string[] = [];
+  if (view.question.openCount > 0) header.push(plural(view.question.openCount, "question"));
+  if (view.bug.openCount > 0) header.push(plural(view.bug.openCount, "bug"));
+  if (view.todo.openCount > 0) header.push(plural(view.todo.openCount, "todo"));
+  if (header.length === 0) header.push("`nothing open`");
   if (updated !== null) header.push(`updated ${updated}`);
   const out = [header.join(" · "), ""];
 
-  // Everything open comes first — questions, then todos, then bugs — newest
-  // first within each. Everything closed folds into one block at the bottom.
-  const newestFirst = (kind: Kind, status: Item["status"]) =>
-    board.items.filter((item) => item.kind === kind && item.status === status).reverse();
+  if (view.question.open.length > 0) {
+    out.push("## Questions", "");
+    view.question.open.forEach((item, index) => {
+      if (index > 0) out.push("---", "");
+      out.push(questionBlock(item, emoji));
+    });
+  }
+  if (view.todo.open.length > 0) out.push("## Todos", "", ...view.todo.open.map(todoLine), "");
+  if (view.bug.open.length > 0) out.push("## Bugs", "", ...view.bug.open.map((item) => bugLine(item, emoji)), "");
 
-  const openQuestions = newestFirst("question", "open");
-  const openTodos = newestFirst("todo", "open");
-  const openBugs = newestFirst("bug", "open");
-  if (openQuestions.length > 0) out.push("## Questions", "", ...openQuestions.map(questionBlock));
-  if (openTodos.length > 0) out.push("## Todos", "", ...openTodos.map(todoLine), "");
-  if (openBugs.length > 0) out.push("## Bugs", "", ...openBugs.map(bugLine), "");
-
-  const closedQuestions = newestFirst("question", "done");
-  const closedTodos = newestFirst("todo", "done");
-  const closedBugs = newestFirst("bug", "done");
-  const closed = closedQuestions.length + closedTodos.length + closedBugs.length;
-  if (closed > 0) {
-    const nothingOpen = openQuestions.length + openTodos.length + openBugs.length === 0;
-    out.push(`<details${nothingOpen ? " open" : ""}><summary>✅ Closed (${closed})</summary>`, "");
-    out.push(...closedQuestions.map(questionBlock));
-    if (closedTodos.length > 0) out.push(...closedTodos.map(todoLine), "");
-    if (closedBugs.length > 0) out.push(...closedBugs.map(bugLine), "");
-    out.push("</details>", "");
+  const closed = [...view.question.closed, ...view.todo.closed, ...view.bug.closed];
+  if (closed.length > 0) {
+    out.push(`## ${emoji ? "✅ " : ""}Closed (${closed.length})`, "", ...closed.map((item) => closedLine(item, emoji)), "");
   }
   return out.join("\n").trimEnd() + "\n";
 }

@@ -2,7 +2,7 @@ Your agent's open questions, the bugs it noticed and the work it deferred stop s
 
 ## What you get
 
-- A **Side board** tab in every thread's side panel, with Questions, Bugs and Todos sections. Open items come first, and closed ones stay visible, struck through, with their resolution.
+- A **Side board** tab in every thread's side panel, with Questions, Todos and Bugs. Open items come first, and closed ones stay visible with their resolution. Choose the style in settings: **Tabs** (one tab per kind, filters, and one-click answers that fill the message box without sending) or **Markdown** (one formatted page, emoji optional).
 - Ids that are easy to answer: reply `Q3 clerk` in chat, or `go` to accept every recommendation.
 - A header badge with the open count. It opens the panel when the agent adds something new.
 

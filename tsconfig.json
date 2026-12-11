@@ -23,6 +23,7 @@
   "include": [
     "server.ts",
     "app.tsx",
+    "board-tabs.tsx",
     "components",
     "lib",
     "hooks"
